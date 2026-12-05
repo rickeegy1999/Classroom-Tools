@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -599,6 +600,44 @@ h1{
   letter-spacing:.04em;
 }
 
+.expression-actions{
+  display:flex; justify-content:center; gap:10px; margin-top:16px;
+}
+.expression-tool{
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  min-width:104px; padding:9px 13px; border:1px solid rgba(46,42,38,.12);
+  border-radius:12px; background:#f3f3f2; color:#77736f; font-size:14px;
+  font-weight:700; cursor:pointer; transition:background .15s,color .15s;
+  -webkit-tap-highlight-color:transparent;
+}
+.expression-tool:hover,.expression-tool.active{background:#e9e8e6;color:#393633;}
+.expression-tool:focus-visible,.expression-panel button:focus-visible,
+.expression-panel textarea:focus-visible{outline:3px solid rgba(61,115,168,.35);outline-offset:2px;}
+.expression-panel{display:none;margin:16px auto 0;width:100%;max-width:480px;text-align:left;}
+.expression-panel.show{display:block;}
+.expression-panel-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;}
+.expression-panel-title{font-size:13px;font-weight:800;color:var(--muted);}
+.expression-clear{
+  border:1px solid rgba(46,42,38,.14);border-radius:9px;padding:6px 11px;
+  background:#f5f4f2;color:#68635e;font-size:12px;font-weight:700;cursor:pointer;
+}
+#handwritingCanvas{
+  display:block;width:100%;height:210px;background:#fff;
+  border:1px solid rgba(46,42,38,.18);border-radius:13px;
+  touch-action:none;cursor:crosshair;
+}
+#typedExpression{
+  display:block;width:100%;min-height:170px;resize:vertical;padding:14px;
+  border:1px solid rgba(46,42,38,.18);border-radius:13px;background:#fff;
+  color:var(--ink);font:16px/1.5 Inter,Arial,sans-serif;outline:none;
+}
+#typedExpression::placeholder{color:#aaa39b;}
+#typedExpression:focus{border-color:#8b8278;}
+@media(max-width:520px){
+  .expression-tool{min-width:0;flex:1;}
+  #handwritingCanvas{height:190px;}
+}
+
 .modal-actions{
   display:flex;
   justify-content:flex-end;
@@ -1027,6 +1066,34 @@ h1{
         class="focus-region"
         id="focusRegion">
       </div>
+      <div class="expression-actions" aria-label="Ways to express this emotion">
+        <button class="expression-tool" id="handwriteButton" type="button"
+                aria-expanded="false" aria-controls="handwritingPanel">
+          <span aria-hidden="true">✍️</span><span>Handwrite</span>
+        </button>
+        <button class="expression-tool" id="typeButton" type="button"
+                aria-expanded="false" aria-controls="typingPanel">
+          <span aria-hidden="true">⌨️</span><span>Type</span>
+        </button>
+      </div>
+
+      <section class="expression-panel" id="handwritingPanel" aria-label="Handwriting pad">
+        <div class="expression-panel-header">
+          <span class="expression-panel-title">Draw or write with Apple Pencil</span>
+          <button class="expression-clear" id="clearDrawing" type="button">Clear</button>
+        </div>
+        <canvas id="handwritingCanvas" aria-label="Handwriting canvas. Apple Pencil input only."></canvas>
+      </section>
+
+      <section class="expression-panel" id="typingPanel" aria-label="Typing area">
+        <div class="expression-panel-header">
+          <span class="expression-panel-title">Write your thoughts</span>
+          <button class="expression-clear" id="clearTyping" type="button">Clear</button>
+        </div>
+        <textarea id="typedExpression" placeholder="Type what you want to say..."
+                  aria-label="Type what you want to say"></textarea>
+      </section>
+
 
     </div>
 
@@ -1893,6 +1960,144 @@ function renderNarrow(){
    FOCUS MODAL
    ===================================================== */
 
+
+let activeExpressionPanel = null;
+let drawingPointerId = null;
+let lastDrawPoint = null;
+
+function resizeHandwritingCanvas(preserve = true){
+  const canvas = document.getElementById("handwritingCanvas");
+  if(!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if(!rect.width || !rect.height) return;
+
+  const oldCanvas = document.createElement("canvas");
+  if(preserve && canvas.width && canvas.height){
+    oldCanvas.width = canvas.width;
+    oldCanvas.height = canvas.height;
+    oldCanvas.getContext("2d").drawImage(canvas, 0, 0);
+  }
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#292724";
+  ctx.lineWidth = 3;
+
+  if(preserve && oldCanvas.width && oldCanvas.height){
+    ctx.drawImage(oldCanvas, 0, 0, oldCanvas.width, oldCanvas.height,
+                  0, 0, rect.width, rect.height);
+  }
+}
+
+function clearDrawing(){
+  const canvas = document.getElementById("handwritingCanvas");
+  const ctx = canvas.getContext("2d");
+  const rect = canvas.getBoundingClientRect();
+  ctx.clearRect(0, 0, rect.width, rect.height);
+}
+
+function clearExpressionInputs(){
+  clearDrawing();
+  document.getElementById("typedExpression").value = "";
+}
+
+function setExpressionPanel(mode){
+  const nextMode = activeExpressionPanel === mode ? null : mode;
+  if(nextMode !== activeExpressionPanel) clearExpressionInputs();
+  activeExpressionPanel = nextMode;
+
+  const drawPanel = document.getElementById("handwritingPanel");
+  const typePanel = document.getElementById("typingPanel");
+  const drawButton = document.getElementById("handwriteButton");
+  const typeButton = document.getElementById("typeButton");
+
+  drawPanel.classList.toggle("show", nextMode === "draw");
+  typePanel.classList.toggle("show", nextMode === "type");
+  drawButton.classList.toggle("active", nextMode === "draw");
+  typeButton.classList.toggle("active", nextMode === "type");
+  drawButton.setAttribute("aria-expanded", String(nextMode === "draw"));
+  typeButton.setAttribute("aria-expanded", String(nextMode === "type"));
+
+  if(nextMode === "draw"){
+    requestAnimationFrame(() => resizeHandwritingCanvas(false));
+  }
+}
+
+function setupHandwritingCanvas(){
+  const canvas = document.getElementById("handwritingCanvas");
+
+  canvas.addEventListener("pointerdown", event => {
+    // Only stylus/Apple Pencil input is accepted; fingers and palms are ignored.
+    if(event.pointerType !== "pen") return;
+    event.preventDefault();
+    drawingPointerId = event.pointerId;
+    canvas.setPointerCapture(event.pointerId);
+
+    const rect = canvas.getBoundingClientRect();
+    lastDrawPoint = {x:event.clientX - rect.left, y:event.clientY - rect.top};
+    const ctx = canvas.getContext("2d");
+    ctx.beginPath();
+    ctx.moveTo(lastDrawPoint.x, lastDrawPoint.y);
+    ctx.lineTo(lastDrawPoint.x + 0.01, lastDrawPoint.y + 0.01);
+    ctx.stroke();
+  });
+
+  canvas.addEventListener("pointermove", event => {
+    if(event.pointerType !== "pen" || event.pointerId !== drawingPointerId || !lastDrawPoint) return;
+    event.preventDefault();
+
+    const rect = canvas.getBoundingClientRect();
+    const point = {x:event.clientX - rect.left, y:event.clientY - rect.top};
+    const ctx = canvas.getContext("2d");
+    ctx.beginPath();
+    ctx.moveTo(lastDrawPoint.x, lastDrawPoint.y);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+    lastDrawPoint = point;
+  });
+
+  const finishStroke = event => {
+    if(event.pointerId !== drawingPointerId) return;
+    drawingPointerId = null;
+    lastDrawPoint = null;
+    if(canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+  };
+  canvas.addEventListener("pointerup", finishStroke);
+  canvas.addEventListener("pointercancel", finishStroke);
+  canvas.addEventListener("lostpointercapture", () => {
+    drawingPointerId = null;
+    lastDrawPoint = null;
+  });
+
+  document.getElementById("clearDrawing").addEventListener("click", clearDrawing);
+  document.getElementById("clearTyping").addEventListener("click", () => {
+    document.getElementById("typedExpression").value = "";
+  });
+  document.getElementById("handwriteButton").addEventListener("click", () => setExpressionPanel("draw"));
+  document.getElementById("typeButton").addEventListener("click", () => setExpressionPanel("type"));
+
+  window.addEventListener("resize", () => {
+    if(activeExpressionPanel === "draw") resizeHandwritingCanvas(true);
+  });
+}
+
+function resetExpressionArea(){
+  activeExpressionPanel = null;
+  document.getElementById("handwritingPanel").classList.remove("show");
+  document.getElementById("typingPanel").classList.remove("show");
+  document.getElementById("handwriteButton").classList.remove("active");
+  document.getElementById("typeButton").classList.remove("active");
+  document.getElementById("handwriteButton").setAttribute("aria-expanded", "false");
+  document.getElementById("typeButton").setAttribute("aria-expanded", "false");
+  clearExpressionInputs();
+}
+
 function openFocus(index){
 
   const emotion =
@@ -1905,6 +2110,8 @@ function openFocus(index){
 
   }
 
+
+  resetExpressionArea();
 
   document
     .getElementById("focusEmoji")
@@ -1954,6 +2161,9 @@ function closeFocus(){
     .classList.remove(
       "show"
     );
+
+
+  resetExpressionArea();
 
 }
 
@@ -2654,6 +2864,7 @@ document.addEventListener(
    INITIAL RENDER
    ===================================================== */
 
+setupHandwritingCanvas();
 render();
 
 
